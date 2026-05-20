@@ -1,0 +1,289 @@
+name: tim175-hw2
+
+services:
+  # ============================================================
+  # Product services
+  # ============================================================
+
+  tickets-db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: tickets
+      POSTGRES_PASSWORD: tickets
+      POSTGRES_DB: tickets
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tickets"]
+      interval: 5s
+      retries: 10
+    networks: [backplane]
+
+  tickets-service:
+    image: tylermunger/tim175:hw2-tickets-service
+    environment:
+      DATABASE_URL: postgres://tickets:tickets@tickets-db:5432/tickets
+      SERVICE_PORT: 8010
+    ports: ["8010:8010"]
+    depends_on:
+      tickets-db: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8010/api/v1/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [backplane]
+
+  identity-db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: identity
+      POSTGRES_PASSWORD: identity
+      POSTGRES_DB: identity
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U identity"]
+      interval: 5s
+      retries: 10
+    networks: [backplane]
+
+  identity-service:
+    image: tylermunger/tim175:hw2-identity-service
+    environment:
+      DATABASE_URL: postgres://identity:identity@identity-db:5432/identity
+      SERVICE_PORT: 8011
+    ports: ["8011:8011"]
+    depends_on:
+      identity-db: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8011/api/v1/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [backplane]
+
+  notifications-db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: notifications
+      POSTGRES_PASSWORD: notifications
+      POSTGRES_DB: notifications
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U notifications"]
+      interval: 5s
+      retries: 10
+    networks: [backplane]
+
+  notifications-service:
+    image: tylermunger/tim175:hw2-notifications-service
+    environment:
+      DATABASE_URL: postgres://notifications:notifications@notifications-db:5432/notifications
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      IDENTITY_API_URL: http://identity-service:8011/api/v1
+      SERVICE_PORT: 8012
+    ports: ["8012:8012"]
+    depends_on:
+      notifications-db: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8012/api/v1/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [backplane]
+
+  # ============================================================
+  # Event bus
+  # ============================================================
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    ports:
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [backplane]
+
+  # ============================================================
+  # Legacy billing monolith
+  # ============================================================
+
+  billing-monolith:
+    image: tylermunger/tim175:hw2-billing-monolith
+    ports:
+      - "8080:8080"
+    networks: [backplane]
+
+  # ============================================================
+  # Decomposed billing services
+  # ============================================================
+
+  subscriptions-db:
+    image: postgres:15-alpine
+    environment: {POSTGRES_USER: subs, POSTGRES_PASSWORD: subs, POSTGRES_DB: subs}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U subs"]
+      interval: 5s
+      retries: 10
+    networks: [backplane]
+
+  billing-subscriptions:
+    image: tylermunger/tim175:hw2-billing-subscriptions
+    environment:
+      DATABASE_URL: postgres://subs:subs@subscriptions-db:5432/subs
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      SERVICE_PORT: 8001
+    ports: ["8001:8001"]
+    depends_on:
+      subscriptions-db: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/api/v1/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [backplane]
+
+  invoicing-db:
+    image: postgres:15-alpine
+    environment: {POSTGRES_USER: inv, POSTGRES_PASSWORD: inv, POSTGRES_DB: inv}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U inv"]
+      interval: 5s
+      retries: 10
+    networks: [backplane]
+
+  billing-invoicing:
+    image: tylermunger/tim175:hw2-billing-invoicing
+    environment:
+      DATABASE_URL: postgres://inv:inv@invoicing-db:5432/inv
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      SUBSCRIPTIONS_API_URL: http://billing-subscriptions:8001/api/v1
+      CUSTOMER_API_URL: http://billing-customer:8003/api/v1
+      SERVICE_PORT: 8002
+    ports: ["8002:8002"]
+    depends_on:
+      invoicing-db: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+      billing-subscriptions: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/api/v1/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [backplane]
+
+  customer-db:
+    image: postgres:15-alpine
+    environment: {POSTGRES_USER: cust, POSTGRES_PASSWORD: cust, POSTGRES_DB: cust}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cust"]
+      interval: 5s
+      retries: 10
+    networks: [backplane]
+
+  billing-customer:
+    image: tylermunger/tim175:hw2-billing-customer
+    environment:
+      DATABASE_URL: postgres://cust:cust@customer-db:5432/cust
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      SERVICE_PORT: 8003
+    ports: ["8003:8003"]
+    depends_on:
+      customer-db: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8003/api/v1/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [backplane]
+
+  # ============================================================
+  # Warehouse, ELT, BI
+  # ============================================================
+
+  postgres-warehouse:
+    image: tylermunger/tim175:hw2-postgres-warehouse
+    environment:
+      POSTGRES_USER: warehouse
+      POSTGRES_PASSWORD: warehouse
+      POSTGRES_DB: warehouse
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U warehouse"]
+      interval: 5s
+      retries: 10
+    networks: [backplane]
+
+  etl:
+    image: tylermunger/tim175:hw2-etl
+    environment:
+      WAREHOUSE_URL: postgres://warehouse:warehouse@postgres-warehouse:5432/warehouse
+    volumes:
+      - dbt-workspace:/workspace/dbt
+    depends_on:
+      postgres-warehouse: {condition: service_healthy}
+    networks: [backplane]
+
+  airflow:
+    image: tylermunger/tim175:hw2-airflow
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/dags
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: "admin:admin"
+      AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "false"
+      DESTINATION__POSTGRES__CREDENTIALS: postgres://warehouse:warehouse@postgres-warehouse:5432/warehouse
+      TICKETS_API_URL: http://tickets-service:8010/api/v1
+      IDENTITY_API_URL: http://identity-service:8011/api/v1
+      NOTIFICATIONS_API_URL: http://notifications-service:8012/api/v1
+      SUBSCRIPTIONS_API_URL: http://billing-subscriptions:8001/api/v1
+      INVOICING_API_URL: http://billing-invoicing:8002/api/v1
+      CUSTOMER_API_URL: http://billing-customer:8003/api/v1
+    ports:
+      - "8090:8080"
+    volumes:
+      - airflow-data:/opt/airflow
+      - dbt-workspace:/opt/airflow/dbt
+    depends_on:
+      postgres-warehouse: {condition: service_healthy}
+    networks: [backplane]
+
+  metabase:
+    image: metabase/metabase:v0.49.15
+    ports:
+      - "3000:3000"
+    environment:
+      MB_DB_TYPE: h2
+      MB_DB_FILE: /metabase-data/metabase.db
+    volumes:
+      - metabase-data:/metabase-data
+    depends_on:
+      postgres-warehouse: {condition: service_healthy}
+    networks: [backplane]
+
+  metabase-setup:
+    image: tylermunger/tim175:hw2-metabase-setup
+    environment:
+      METABASE_URL: http://metabase:3000
+      MB_ADMIN_EMAIL: admin@helpline.example
+      MB_ADMIN_PASSWORD: Helpline2026!
+      WAREHOUSE_HOST: postgres-warehouse
+      WAREHOUSE_PORT: "5432"
+      WAREHOUSE_DB: warehouse
+      WAREHOUSE_USER: warehouse
+      WAREHOUSE_PASSWORD: warehouse
+    depends_on:
+      metabase: {condition: service_started}
+    networks: [backplane]
+    restart: "no"
+
+networks:
+  backplane:
+    driver: bridge
+
+volumes:
+  metabase-data:
+  airflow-data:
+  dbt-workspace:
