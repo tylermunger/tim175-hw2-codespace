@@ -230,12 +230,16 @@ services:
   airflow:
     image: tylermunger/tim175:hw2-airflow
     environment:
-      # Tell Airflow 3.x its real public URL so the login next-URL safety check
-      # passes behind the Codespaces port-forwarding proxy. Without this it
-      # defaults to localhost:8080 and rejects the redirect with
-      # {"detail":"Invalid or unsafe next URL"}. Compose interpolates these from
-      # the Codespaces shell env at `docker compose up`.
+      # Public URL for the browser-facing login redirect (Codespaces proxy).
+      # Without this Airflow 3.x rejects the next-URL with
+      # {"detail":"Invalid or unsafe next URL"}.
       AIRFLOW__API__BASE_URL: "https://${CODESPACE_NAME}-8090.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}"
+      # Internal scheduler/worker -> API-server URL. Must bypass the Codespaces
+      # proxy: the proxy requires a GitHub auth cookie, so internal calls hit
+      # 401, the resulting HTTPStatusError fails to unpickle across the
+      # LocalExecutor queue, and the scheduler crashes with
+      # `Shutting down: Master`. Localhost keeps these calls in-container.
+      AIRFLOW__CORE__EXECUTION_API_SERVER_URL: "http://localhost:8080/execution/"
       AIRFLOW__CORE__LOAD_EXAMPLES: "false"
       AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/dags
       AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: "admin:admin"
